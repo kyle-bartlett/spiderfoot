@@ -6,7 +6,7 @@
 - [x] Task 4: Build the responsive Quick Lookup page, live progress, evidence filters, source coverage, and history.
 - [x] Task 5: Add remaining IP/phone/URL handling and verify forced timeout, block, empty, and partial-source cases.
 - [x] Task 6: Run the full Python test suite, live lookups, responsive browser QA, and accessibility keyboard checks.
-- [ ] Task 7: Commit and push the feature, install a lightweight launcher, and record the handoff.
+- [x] Task 7: Commit and push the feature, install a lightweight launcher, and record the handoff.
 
 ## Checkpoints
 - [x] Foundation: focused unit tests pass after each red-green slice.

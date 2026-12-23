@@ -42,6 +42,7 @@ uv tool run ruff check \
 ## Verification evidence (2026-12-23)
 
 - 74 focused tests passed after independent review fixes, including an executable A → B → A request-token regression; Ruff and diff checks clean.
+- Final independent re-review verdict: ship. The full A → B → A UI probe rendered Partial and stopped polling correctly, with no stale overwrite or overlapping request.
 - Full SpiderFoot suite reached 1,638 passed, 35 skipped, and 789 subtests passed.
 - Live `example.com`: 4/4 domain sources found.
 - Live `octocat` fast sweep: 21 found, 5 definitive misses, 9 failures/blocks.
