@@ -41,11 +41,13 @@ uv tool run ruff check \
 
 ## Verification evidence (2026-12-23)
 
-- 56 focused tests passed; Ruff and diff checks clean.
+- 73 focused tests passed after independent review fixes; Ruff and diff checks clean.
 - Full SpiderFoot suite reached 1,638 passed, 35 skipped, and 789 subtests passed.
 - Live `example.com`: 4/4 domain sources found.
 - Live `octocat` fast sweep: 21 found, 5 definitive misses, 9 failures/blocks.
 - Live random dead handle: 0 found, 21 definitive misses, 14 failures/blocks, explicitly partial.
 - Live full sweep: all 690 valid sources completed in 53 seconds; 129 found, 240 definitive misses, 321 failures/blocks, 0 pending or unchecked.
-- Browser QA covered 375, 768, and 1440 pixel widths, axe WCAG checks, keyboard order, history reopening, evidence filters, source-data disclosure, and fresh form submission.
+- Live GitHub `www` and organization URL variants both resolved to `octocat` and returned the public profile; reserved IPs stayed unresolved; malformed emails returned HTTP 400.
+- A genuine mid-sweep service restart finalized 323 unfinished sources as `not_checked` with restart details and zero pending results.
+- Browser QA covered 375, 768, and 1440 pixel widths, axe WCAG checks, keyboard order, history reopening, evidence filters, source-data disclosure, fresh form submission, and delayed rapid submissions where the newer investigation stayed active.
 - The macOS launcher, stop/start control, and investigation persistence across restart were exercised successfully. Idle server RSS measured about 214 MB (0.9% of iMac RAM).
