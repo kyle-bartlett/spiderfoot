@@ -51,6 +51,7 @@ class TestQuickLookupWebRoutes(helper.CPWebCase):
         self.assertStatus('200 OK')
         self.assertInBody('id="quick-lookup-form"')
         self.assertInBody('Source coverage')
+        self.assertInBody('placeholder="octocat, person@example.com, example.com"')
         self.getPage('/static/css/quicklookup.css')
         self.assertStatus('200 OK')
         self.getPage('/static/js/quicklookup.js')
