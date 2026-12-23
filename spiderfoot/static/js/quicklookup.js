@@ -20,6 +20,8 @@
   let latestResults = [];
   let lastResultSignature = '';
   let shouldRevealJob = false;
+  let jobGeneration = 0;
+  let inFlightJobId = null;
 
   function api(path) {
     return `${root}${path}`;
@@ -189,11 +191,12 @@
     progressCard.scrollIntoView({ behavior: 'instant', block: 'start' });
   }
 
-  async function refreshJob(jobId = activeJobId) {
-    if (!jobId) return;
+  async function refreshJob(jobId, generation) {
+    if (!jobId || generation !== jobGeneration || inFlightJobId === jobId) return;
+    inFlightJobId = jobId;
     try {
       const job = await request(`/quicklookupstatus?id=${encodeURIComponent(jobId)}`);
-      if (jobId !== activeJobId) return;
+      if (generation !== jobGeneration || jobId !== activeJobId) return;
       updateCoverage(job);
       renderResults(job.results);
       revealJobAfterLayout();
@@ -204,23 +207,26 @@
         loadHistory();
       }
     } catch (error) {
-      if (jobId !== activeJobId) return;
+      if (generation !== jobGeneration || jobId !== activeJobId) return;
       clearInterval(pollTimer);
       pollTimer = null;
       showError(error.message);
+    } finally {
+      if (inFlightJobId === jobId) inFlightJobId = null;
     }
   }
 
   function openJob(jobId) {
     clearInterval(pollTimer);
+    const generation = ++jobGeneration;
     activeJobId = jobId;
     shouldRevealJob = true;
     lastResultSignature = '';
     clearError();
     setRunning(true);
     progressCard.hidden = false;
-    refreshJob(jobId);
-    pollTimer = setInterval(() => refreshJob(jobId), 600);
+    refreshJob(jobId, generation);
+    pollTimer = setInterval(() => refreshJob(jobId, generation), 600);
   }
 
   form.addEventListener('submit', async (event) => {
@@ -232,7 +238,9 @@
       return;
     }
     clearInterval(pollTimer);
+    const generation = ++jobGeneration;
     activeJobId = null;
+    shouldRevealJob = false;
     latestResults = [];
     lastResultSignature = '';
     resultsList.replaceChildren();
@@ -247,8 +255,10 @@
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
         body: body.toString(),
       });
+      if (generation !== jobGeneration) return;
       openJob(started.id);
     } catch (error) {
+      if (generation !== jobGeneration) return;
       showError(error.message);
     }
   });

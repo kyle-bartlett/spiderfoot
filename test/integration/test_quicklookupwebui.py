@@ -88,7 +88,10 @@ class TestQuickLookupWebRoutes(helper.CPWebCase):
     def test_client_ignores_stale_job_responses(self):
         self.getPage('/static/js/quicklookup.js')
         self.assertStatus('200 OK')
-        self.assertInBody('if (jobId !== activeJobId) return;')
+        self.assertInBody('let jobGeneration = 0;')
+        self.assertInBody('let inFlightJobId = null;')
+        self.assertInBody('if (!jobId || generation !== jobGeneration || inFlightJobId === jobId) return;')
+        self.assertInBody('if (generation !== jobGeneration || jobId !== activeJobId) return;')
 
     def test_existing_navigation_links_to_quicklookup(self):
         self.getPage('/newscan')
