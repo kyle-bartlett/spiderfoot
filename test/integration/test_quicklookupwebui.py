@@ -51,7 +51,7 @@ class TestQuickLookupWebRoutes(helper.CPWebCase):
         self.assertStatus('200 OK')
         self.assertInBody('id="quick-lookup-form"')
         self.assertInBody('Source coverage')
-        self.assertInBody('placeholder="octocat, person@example.com, example.com"')
+        self.assertInBody('placeholder="Username, email, or domain"')
         self.getPage('/static/css/quicklookup.css')
         self.assertStatus('200 OK')
         self.getPage('/static/js/quicklookup.js')
@@ -77,6 +77,18 @@ class TestQuickLookupWebRoutes(helper.CPWebCase):
         self.getPage('/static/js/quicklookup.js')
         self.assertStatus('200 OK')
         self.assertInBody('job.summary.checked')
+
+    def test_current_lookup_scrolls_to_coverage_on_mobile(self):
+        self.getPage('/static/js/quicklookup.js')
+        self.assertStatus('200 OK')
+        self.assertInBody("block: 'start'")
+        self.assertNotInBody("block: 'nearest'")
+        self.assertInBody('renderResults(job.results);\n      revealJobAfterLayout();')
+
+    def test_client_ignores_stale_job_responses(self):
+        self.getPage('/static/js/quicklookup.js')
+        self.assertStatus('200 OK')
+        self.assertInBody('if (jobId !== activeJobId) return;')
 
     def test_existing_navigation_links_to_quicklookup(self):
         self.getPage('/newscan')

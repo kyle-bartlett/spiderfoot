@@ -19,6 +19,7 @@
   let activeFilter = 'all';
   let latestResults = [];
   let lastResultSignature = '';
+  let shouldRevealJob = false;
 
   function api(path) {
     return `${root}${path}`;
@@ -182,12 +183,20 @@
     }
   }
 
-  async function refreshJob() {
-    if (!activeJobId) return;
+  function revealJobAfterLayout() {
+    if (!shouldRevealJob) return;
+    shouldRevealJob = false;
+    progressCard.scrollIntoView({ behavior: 'instant', block: 'start' });
+  }
+
+  async function refreshJob(jobId = activeJobId) {
+    if (!jobId) return;
     try {
-      const job = await request(`/quicklookupstatus?id=${encodeURIComponent(activeJobId)}`);
+      const job = await request(`/quicklookupstatus?id=${encodeURIComponent(jobId)}`);
+      if (jobId !== activeJobId) return;
       updateCoverage(job);
       renderResults(job.results);
+      revealJobAfterLayout();
       if (job.status === 'complete') {
         clearInterval(pollTimer);
         pollTimer = null;
@@ -195,6 +204,7 @@
         loadHistory();
       }
     } catch (error) {
+      if (jobId !== activeJobId) return;
       clearInterval(pollTimer);
       pollTimer = null;
       showError(error.message);
@@ -204,13 +214,13 @@
   function openJob(jobId) {
     clearInterval(pollTimer);
     activeJobId = jobId;
+    shouldRevealJob = true;
     lastResultSignature = '';
     clearError();
     setRunning(true);
     progressCard.hidden = false;
-    progressCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    refreshJob();
-    pollTimer = setInterval(refreshJob, 600);
+    refreshJob(jobId);
+    pollTimer = setInterval(() => refreshJob(jobId), 600);
   }
 
   form.addEventListener('submit', async (event) => {
