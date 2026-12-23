@@ -86,12 +86,17 @@ class TestQuickLookupWebRoutes(helper.CPWebCase):
         self.assertInBody('renderResults(job.results);\n      revealJobAfterLayout();')
 
     def test_client_ignores_stale_job_responses(self):
+        self.getPage('/quicklookup')
+        self.assertStatus('200 OK')
+        self.assertInBody('/static/js/quicklookup-gate.js')
+        self.getPage('/static/js/quicklookup-gate.js')
+        self.assertStatus('200 OK')
         self.getPage('/static/js/quicklookup.js')
         self.assertStatus('200 OK')
-        self.assertInBody('let jobGeneration = 0;')
-        self.assertInBody('let inFlightJobId = null;')
-        self.assertInBody('if (!jobId || generation !== jobGeneration || inFlightJobId === jobId) return;')
-        self.assertInBody('if (generation !== jobGeneration || jobId !== activeJobId) return;')
+        self.assertInBody('new QuickLookupRequestGate()')
+        self.assertInBody('requestGate.begin(token)')
+        self.assertInBody('requestGate.isCurrent(token)')
+        self.assertInBody('requestGate.finish(token)')
 
     def test_existing_navigation_links_to_quicklookup(self):
         self.getPage('/newscan')

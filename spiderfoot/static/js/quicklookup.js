@@ -14,14 +14,12 @@
   const emptyFilter = document.getElementById('empty-filter');
   const filterButtons = [...document.querySelectorAll('[data-filter]')];
 
-  let activeJobId = null;
+  const requestGate = new QuickLookupRequestGate();
   let pollTimer = null;
   let activeFilter = 'all';
   let latestResults = [];
   let lastResultSignature = '';
   let shouldRevealJob = false;
-  let jobGeneration = 0;
-  let inFlightJobId = null;
 
   function api(path) {
     return `${root}${path}`;
@@ -191,12 +189,11 @@
     progressCard.scrollIntoView({ behavior: 'instant', block: 'start' });
   }
 
-  async function refreshJob(jobId, generation) {
-    if (!jobId || generation !== jobGeneration || inFlightJobId === jobId) return;
-    inFlightJobId = jobId;
+  async function refreshJob(token) {
+    if (!requestGate.begin(token)) return;
     try {
-      const job = await request(`/quicklookupstatus?id=${encodeURIComponent(jobId)}`);
-      if (generation !== jobGeneration || jobId !== activeJobId) return;
+      const job = await request(`/quicklookupstatus?id=${encodeURIComponent(token.jobId)}`);
+      if (!requestGate.isCurrent(token)) return;
       updateCoverage(job);
       renderResults(job.results);
       revealJobAfterLayout();
@@ -207,26 +204,25 @@
         loadHistory();
       }
     } catch (error) {
-      if (generation !== jobGeneration || jobId !== activeJobId) return;
+      if (!requestGate.isCurrent(token)) return;
       clearInterval(pollTimer);
       pollTimer = null;
       showError(error.message);
     } finally {
-      if (inFlightJobId === jobId) inFlightJobId = null;
+      requestGate.finish(token);
     }
   }
 
   function openJob(jobId) {
     clearInterval(pollTimer);
-    const generation = ++jobGeneration;
-    activeJobId = jobId;
+    const token = requestGate.open(jobId);
     shouldRevealJob = true;
     lastResultSignature = '';
     clearError();
     setRunning(true);
     progressCard.hidden = false;
-    refreshJob(jobId, generation);
-    pollTimer = setInterval(() => refreshJob(jobId, generation), 600);
+    refreshJob(token);
+    pollTimer = setInterval(() => refreshJob(token), 600);
   }
 
   form.addEventListener('submit', async (event) => {
@@ -238,8 +234,7 @@
       return;
     }
     clearInterval(pollTimer);
-    const generation = ++jobGeneration;
-    activeJobId = null;
+    const submission = requestGate.invalidate();
     shouldRevealJob = false;
     latestResults = [];
     lastResultSignature = '';
@@ -255,10 +250,10 @@
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
         body: body.toString(),
       });
-      if (generation !== jobGeneration) return;
+      if (!requestGate.isCurrent(submission)) return;
       openJob(started.id);
     } catch (error) {
-      if (generation !== jobGeneration) return;
+      if (!requestGate.isCurrent(submission)) return;
       showError(error.message);
     }
   });
