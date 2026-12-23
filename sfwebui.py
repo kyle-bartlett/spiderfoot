@@ -39,6 +39,7 @@ from spiderfoot import SpiderFootDb
 from spiderfoot import SpiderFootHelpers
 from spiderfoot import __version__
 from spiderfoot.logger import logListenerSetup, logWorkerSetup
+from spiderfoot.quicklookup import QuickLookupEngine, QuickLookupStore
 
 mp.set_start_method("spawn", force=True)
 
@@ -82,6 +83,8 @@ class SpiderFootWebUi:
         dbh = SpiderFootDb(self.defaultConfig, init=True)
         sf = SpiderFoot(self.defaultConfig)
         self.config = sf.configUnserialize(dbh.configGet(), self.defaultConfig)
+        quicklookup_database = f"{self.config['__database']}.quicklookup.sqlite3"
+        self.quicklookup_service = QuickLookupEngine(QuickLookupStore(quicklookup_database))
 
         # Set up logging
         if loggingQueue is None:
@@ -957,6 +960,39 @@ class SpiderFootWebUi:
                             modules=self.config['__modules__'], selectedmods=modlist,
                             scanname=str(scanname),
                             scantarget=str(scantarget), version=__version__)
+
+    @cherrypy.expose
+    def quicklookup(self: 'SpiderFootWebUi') -> str:
+        """Show the focused Quick Lookup page."""
+        templ = Template(filename='spiderfoot/templates/quicklookup.tmpl', lookup=self.lookup)
+        return templ.render(pageid='QUICKLOOKUP', docroot=self.docroot, version=__version__)
+
+    @cherrypy.expose
+    @cherrypy.tools.json_out()
+    def quicklookupstart(self: 'SpiderFootWebUi', target: str = None, mode: str = 'fast') -> dict:
+        """Start an on-demand lookup and return its persistent job ID."""
+        if not target:
+            return self.jsonify_error('400', 'A lookup target is required.')
+        try:
+            job_id = self.quicklookup_service.start(target, mode)
+        except ValueError as exc:
+            return self.jsonify_error('400', str(exc))
+        return {'id': job_id, 'status': 'running'}
+
+    @cherrypy.expose
+    @cherrypy.tools.json_out()
+    def quicklookupstatus(self: 'SpiderFootWebUi', id: str) -> dict:
+        """Return live per-source results and coverage for one lookup."""
+        job = self.quicklookup_service.get_job(id)
+        if job is None:
+            return self.jsonify_error('404', 'Lookup job not found.')
+        return job
+
+    @cherrypy.expose
+    @cherrypy.tools.json_out()
+    def quicklookuphistory(self: 'SpiderFootWebUi') -> list:
+        """Return recent lookup history with source coverage summaries."""
+        return self.quicklookup_service.history()
 
     @cherrypy.expose
     def index(self: 'SpiderFootWebUi') -> str:

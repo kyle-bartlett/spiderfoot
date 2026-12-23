@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Focused SpiderFoot lookups with explicit per-source coverage.">
+  <title>Quick Lookup · SpiderFoot ${version}</title>
+  <link rel="icon" type="image/png" href="${docroot}/static/img/spiderfoot-icon.png">
+  <link rel="stylesheet" href="${docroot}/static/css/quicklookup.css">
+  <script defer src="${docroot}/static/js/quicklookup.js"></script>
+</head>
+<body data-docroot="${docroot}">
+  <header class="topbar">
+    <a class="brand" href="${docroot}/" aria-label="SpiderFoot scans">
+      <img src="${docroot}/static/img/spiderfoot-header.png" alt="SpiderFoot">
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="${docroot}/newscan">New Scan</a>
+      <a href="${docroot}/">Scans</a>
+      <a aria-current="page" href="${docroot}/quicklookup">Quick Lookup</a>
+    </nav>
+  </header>
+
+  <main class="lookup-shell">
+    <section class="intro" aria-labelledby="lookup-title">
+      <p class="eyebrow">Focused OSINT</p>
+      <h1 id="lookup-title">Quick Lookup</h1>
+      <p>Check a username, email, domain, handle, URL, IP address, or phone number. Every source reports its own outcome, including blocks and failures.</p>
+    </section>
+
+    <section class="lookup-card" aria-label="Start a lookup">
+      <form id="quick-lookup-form">
+        <div class="target-row">
+          <label for="lookup-target">Lookup target</label>
+          <input id="lookup-target" name="target" type="text" required maxlength="2048"
+                 autocomplete="off" autocapitalize="none" spellcheck="false"
+                 placeholder="octocat, person@example.com, example.com, https://…">
+        </div>
+        <div class="lookup-options">
+          <div>
+            <label for="lookup-mode">Profile coverage</label>
+            <select id="lookup-mode" name="mode">
+              <option value="fast">Fast · high-signal sources</option>
+              <option value="full">Full · every WhatsMyName site</option>
+            </select>
+          </div>
+          <button id="lookup-submit" type="submit">Run lookup</button>
+        </div>
+        <p class="form-note">Lookups run only when submitted. Errors and rate limits never count as definitive misses.</p>
+      </form>
+      <p id="lookup-error" class="error-message" role="alert" hidden></p>
+    </section>
+
+    <section id="lookup-progress" class="progress-card" aria-live="polite" hidden>
+      <div class="result-heading">
+        <div>
+          <p class="eyebrow">Current lookup</p>
+          <h2 id="current-target"></h2>
+        </div>
+        <span id="job-state" class="state-badge">Pending</span>
+      </div>
+      <h3>Source coverage</h3>
+      <p id="coverage-summary">Waiting for source results…</p>
+      <div class="progress-track" role="progressbar" aria-label="Definitive source outcomes" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span id="coverage-progress"></span>
+      </div>
+      <dl class="coverage-counts">
+        <div><dt>Found</dt><dd data-count="found">0</dd></div>
+        <div><dt>Not found</dt><dd data-count="not_found">0</dd></div>
+        <div><dt>Failed</dt><dd data-count="failed">0</dd></div>
+        <div><dt>Blocked</dt><dd data-count="blocked">0</dd></div>
+        <div><dt>Not checked</dt><dd data-count="not_checked">0</dd></div>
+        <div><dt>Pending</dt><dd data-count="pending">0</dd></div>
+      </dl>
+    </section>
+
+    <section id="results-section" aria-labelledby="results-title" hidden>
+      <div class="result-heading results-title-row">
+        <h2 id="results-title">Source results</h2>
+        <div id="evidence-filters" class="filters" aria-label="Filter source results">
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="found" aria-pressed="false">Evidence</button>
+          <button type="button" data-filter="not_found" aria-pressed="false">Misses</button>
+          <button type="button" data-filter="issues" aria-pressed="false">Issues</button>
+        </div>
+      </div>
+      <ul id="source-results" class="source-results"></ul>
+      <p id="empty-filter" class="empty-state" hidden>No sources match this filter.</p>
+    </section>
+
+    <section class="history-card" aria-labelledby="history-title">
+      <div class="result-heading">
+        <h2 id="history-title">Recent lookups</h2>
+        <button id="history-refresh" class="text-button" type="button">Refresh</button>
+      </div>
+      <ul id="lookup-history" class="lookup-history">
+        <li class="empty-state">No lookups yet.</li>
+      </ul>
+    </section>
+  </main>
+
+  <noscript><p class="noscript">Quick Lookup needs JavaScript to start lookups and display live source coverage.</p></noscript>
+</body>
+</html>
