@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,7 +36,7 @@ _SOCIAL_DOMAINS = {
     "t.me", "threads.com", "threads.net", "tiktok.com", "tumblr.com", "twitch.tv",
     "twitter.com", "vimeo.com", "x.com", "youtube.com",
 }
-_SOCIAL_PREFIXES = {"profile", "photos", "user", "users"}
+_SOCIAL_PREFIXES = {"profile", "photos", "user", "users", "orgs", "groups"}
 
 
 _SOURCE_STATUSES = ("found", "not_found", "failed", "blocked", "not_checked", "pending")
@@ -55,12 +56,12 @@ def classify_api_response(status_code: int, content: str, missing_statuses: tupl
     """Classify an API response without turning errors into misses."""
     if status_code in _BLOCKED_HTTP_STATUSES:
         return "blocked"
+    if _is_challenge(content):
+        return "blocked"
     if status_code in missing_statuses:
         return "not_found"
     if status_code < 200 or status_code >= 400:
         return "failed"
-    if _is_challenge(content):
-        return "blocked"
     return "found"
 
 
@@ -68,22 +69,23 @@ def classify_wmn_response(site: dict, status_code: int, content: str) -> str:
     """Apply WhatsMyName's existence/missing signatures conservatively."""
     if status_code in _BLOCKED_HTTP_STATUSES:
         return "blocked"
+    if _is_challenge(content):
+        return "blocked"
     expected_code = int(site.get("e_code", 200))
     missing_code = int(site.get("m_code", 404))
     expected_string = site.get("e_string") or ""
     missing_string = site.get("m_string") or ""
     has_expected = bool(expected_string) and expected_string in content
     has_missing = bool(missing_string) and missing_string in content
+    expected_redirect = expected_code in {301, 302} and not expected_string
 
-    if status_code == expected_code and has_expected and not has_missing:
+    if status_code == expected_code and (has_expected or expected_redirect) and not has_missing:
         return "found"
     missing_is_definitive = (expected_code != missing_code or expected_string) and not (
         expected_code == missing_code and not missing_string
     )
     if status_code == missing_code and (not missing_string or has_missing) and missing_is_definitive:
         return "not_found"
-    if _is_challenge(content):
-        return "blocked"
     return "failed"
 
 
@@ -229,11 +231,7 @@ class IpApiConnector:
         if status == "found":
             try:
                 data = json.loads(content)
-                if not isinstance(data, dict):
-                    status = "failed"
-                elif data.get("status") == "fail":
-                    status = "not_found"
-                elif data.get("status") != "success":
+                if not isinstance(data, dict) or data.get("status") != "success":
                     status = "failed"
             except (TypeError, ValueError):
                 status = "failed"
@@ -383,7 +381,7 @@ def summarize_results(results: list[dict]) -> dict:
     checked = counts["found"] + counts["not_found"]
     return {
         "counts": counts,
-        "coverage_complete": checked == len(results),
+        "coverage_complete": bool(results) and checked == len(results),
         "total": len(results),
         "checked": checked,
     }
@@ -421,6 +419,25 @@ class QuickLookupStore:
                 );
                 """
             )
+            self._finalize_interrupted_jobs(connection)
+
+    def _finalize_interrupted_jobs(self, connection: sqlite3.Connection) -> None:
+        now = self._now()
+        connection.execute(
+            """
+            UPDATE quicklookup_results SET
+                status = 'not_checked',
+                detail = 'Lookup interrupted by Quick Lookup service restart',
+                updated_at = ?
+            WHERE status = 'pending'
+              AND job_id IN (SELECT id FROM quicklookup_jobs WHERE status = 'running')
+            """,
+            (now,),
+        )
+        connection.execute(
+            "UPDATE quicklookup_jobs SET status = 'complete', completed_at = ? WHERE status = 'running'",
+            (now,),
+        )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=30)
@@ -529,25 +546,27 @@ class QuickLookupStore:
 class QuickLookupExecutor:
     """Run source callbacks with a hard concurrency bound and durable outcomes."""
 
-    def __init__(self, store: QuickLookupStore, max_concurrency: int = 8):
+    def __init__(self, store: QuickLookupStore, max_concurrency: int = 8, source_semaphore=None):
         self.store = store
         self.max_concurrency = max(1, min(int(max_concurrency), 8))
+        self.source_semaphore = source_semaphore
 
     def run(self, job_id: str, checks: dict[str, callable]) -> None:
         def execute(name, check):
-            started = time.monotonic()
-            try:
-                outcome = check()
-                if not isinstance(outcome, SourceOutcome):
-                    raise TypeError("Source check did not return SourceOutcome")
-                return outcome
-            except Exception as exc:  # noqa: BLE001
-                return SourceOutcome(
-                    source=name,
-                    status="failed",
-                    detail=f"{type(exc).__name__}: {exc}"[:500],
-                    elapsed_ms=int((time.monotonic() - started) * 1000),
-                )
+            with (self.source_semaphore or nullcontext()):
+                started = time.monotonic()
+                try:
+                    outcome = check()
+                    if not isinstance(outcome, SourceOutcome):
+                        raise TypeError("Source check did not return SourceOutcome")
+                    return outcome
+                except Exception as exc:  # noqa: BLE001
+                    return SourceOutcome(
+                        source=name,
+                        status="failed",
+                        detail=f"{type(exc).__name__}: {exc}"[:500],
+                        elapsed_ms=int((time.monotonic() - started) * 1000),
+                    )
 
         try:
             with ThreadPoolExecutor(max_workers=self.max_concurrency) as pool:
@@ -569,6 +588,7 @@ class Target:
 
 
 def _social_handle(hostname: str, path: str) -> str | None:
+    hostname = hostname.removeprefix("www.")
     if hostname not in _SOCIAL_DOMAINS:
         return None
     parts = [part for part in path.split("/") if part]
@@ -635,12 +655,20 @@ def normalize_target(raw_target: str) -> Target:
     lowered = raw.lower()
     email_match = _EMAIL_RE.fullmatch(lowered)
     if email_match:
-        return Target(
-            kind="email",
-            value=lowered,
-            domain=email_match.group(1),
-            handle=lowered.split("@", 1)[0],
+        local_part, domain = lowered.rsplit("@", 1)
+        valid_local = (
+            len(local_part) <= 64
+            and not local_part.startswith(".")
+            and not local_part.endswith(".")
+            and ".." not in local_part
         )
+        if valid_local and len(lowered) <= 254 and _DOMAIN_RE.fullmatch(domain):
+            return Target(
+                kind="email",
+                value=lowered,
+                domain=domain,
+                handle=local_part,
+            )
 
     if "://" in raw:
         return _normalize_url(raw)
@@ -730,6 +758,7 @@ class QuickLookupEngine:
         self._wmn_sites = wmn_sites
         self.http_client = http_client or RequestsHttpClient()
         self.max_concurrency = max_concurrency
+        self.source_semaphore = threading.BoundedSemaphore(max(1, min(int(max_concurrency), 8)))
 
     def _load_wmn_sites(self) -> list[dict]:
         response = self.http_client.request(
@@ -767,7 +796,7 @@ class QuickLookupEngine:
                 source="WhatsMyName Catalog", status="failed", detail=catalog_error,
             )
         job_id = self.store.create_job(target, list(checks), mode=mode)
-        executor = QuickLookupExecutor(self.store, self.max_concurrency)
+        executor = QuickLookupExecutor(self.store, self.max_concurrency, self.source_semaphore)
         thread = threading.Thread(target=executor.run, args=(job_id, checks), daemon=True)
         thread.start()
         return job_id

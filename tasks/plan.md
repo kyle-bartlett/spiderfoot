@@ -8,7 +8,8 @@ Extend the existing SpiderFoot application with a focused, lightweight Quick Loo
 - Add an isolated quick-lookup service with a small SQLite job/result store. A job runs only after a user submits a lookup.
 - Auto-detect and normalize targets, including unquoted handles and social URLs.
 - Use bounded concurrency (maximum 8 source requests), per-source timeouts, and fast/full username modes. Fast mode checks a curated high-signal subset; full mode checks every enabled WhatsMyName site.
-- Initial connectors: WhatsMyName profile checks; domain RDAP/DNS/HTTP/URLHaus; email syntax/domain/Gravatar/EmailRep/DeBounce plus derived-handle checks; IP RDAP/ip-api; offline phone validation; URL response/domain extraction.
+- Initial connectors: WhatsMyName profile checks; domain RDAP/DNS/HTTP/AlienVault OTX; email syntax/domain/Gravatar/EmailRep/DeBounce plus derived-handle checks; IP RDAP/ip-api; offline phone validation; URL response/domain extraction.
+- Live probe ruling (2026-12-23): URLHaus GET and POST both returned 401 Unauthorized. AlienVault OTX returned HTTP 200 with `validation` and `pulse_info`, so OTX returned domain evidence and replaces URLHaus.
 - Every source outcome is one of `found`, `not_found`, `failed`, `blocked`, `not_checked`, or `pending`. Each completed outcome records source, evidence URL where available, HTTP/status detail, and elapsed time.
 - `not_found` is reserved for a definitive source response. Exceptions, timeouts, rate limits, unexpected responses, and unsupported targets never count as definitive misses.
 - The summary reports counts across all states and says coverage is incomplete whenever failed, blocked, pending, or not_checked outcomes exist.

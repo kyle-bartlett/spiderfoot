@@ -43,6 +43,34 @@ class TestQuickLookupNormalization:
                 "github.com",
                 "octocat",
             ),
+            (
+                "https://www.github.com/Octocat",
+                "url",
+                "https://www.github.com/octocat",
+                "www.github.com",
+                "octocat",
+            ),
+            (
+                "https://github.com/orgs/Octocat",
+                "url",
+                "https://github.com/orgs/octocat",
+                "github.com",
+                "octocat",
+            ),
+            (
+                "https://www.reddit.com/user/Octocat",
+                "url",
+                "https://www.reddit.com/user/octocat",
+                "www.reddit.com",
+                "octocat",
+            ),
+            (
+                "https://www.gitlab.com/groups/Octocat",
+                "url",
+                "https://www.gitlab.com/groups/octocat",
+                "www.gitlab.com",
+                "octocat",
+            ),
             ('"octocat"', "username", "octocat", None, None),
         ],
     )
@@ -51,7 +79,13 @@ class TestQuickLookupNormalization:
 
         assert (target.kind, target.value, target.domain, target.handle) == (kind, value, domain, handle)
 
-    @pytest.mark.parametrize("raw", ["", "   ", "John Smith", "bad@email", "https://", "999.999.999.999"])
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "", "   ", "John Smith", "bad@email", "https://", "999.999.999.999",
+            "a..b@example.com", ".person@example.com", "person@example..com",
+        ],
+    )
     def test_rejects_empty_or_ambiguous_targets(self, raw):
         with pytest.raises(ValueError):
             normalize_target(raw)
@@ -107,6 +141,13 @@ class TestQuickLookupOutcomeContract:
             "checked": 2,
         }
 
+    def test_empty_results_do_not_have_complete_coverage(self):
+        summary = summarize_results([])
+
+        assert summary["total"] == 0
+        assert summary["checked"] == 0
+        assert summary["coverage_complete"] is False
+
 
 class TestQuickLookupStore:
     def test_job_and_source_results_survive_reopening_the_store(self, tmp_path):
@@ -154,12 +195,43 @@ class TestQuickLookupStore:
         assert job["results"][0]["data"] == {"login": "octocat"}
         assert reopened.list_history()[0]["id"] == job_id
 
+    def test_reopening_store_finalizes_interrupted_pending_sources(self, tmp_path):
+        database = tmp_path / "restart.sqlite3"
+        store = QuickLookupStore(database)
+        job_id = store.create_job(normalize_target("octocat"), ["completed", "interrupted"])
+        store.save_result(job_id, SourceOutcome(source="completed", status="found"))
+
+        reopened = QuickLookupStore(database)
+        job = reopened.get_job(job_id)
+
+        assert job["status"] == "complete"
+        assert job["results"][0]["status"] == "found"
+        assert job["results"][1]["status"] == "not_checked"
+        assert "restart" in job["results"][1]["detail"].lower()
+        assert job["summary"]["counts"]["pending"] == 0
+        assert job["summary"]["counts"]["not_checked"] == 1
+        assert job["summary"]["coverage_complete"] is False
+        assert reopened.list_history()[0]["status"] == "complete"
+
 
 class TestResponseClassification:
     def test_rate_limits_are_blocked_and_gravatar_404_is_a_definitive_miss(self):
         assert classify_api_response(429, "rate limited") == "blocked"
         assert classify_api_response(404, "User not found", missing_statuses=(404,)) == "not_found"
         assert classify_api_response(500, "oops") == "failed"
+
+    def test_api_missing_status_with_challenge_content_is_blocked(self):
+        assert classify_api_response(404, "captcha required", missing_statuses=(404,)) == "blocked"
+
+    def test_wmn_missing_signature_with_challenge_content_is_blocked(self):
+        site = {
+            "name": "Example",
+            "e_code": 200,
+            "e_string": "profile",
+            "m_code": 404,
+            "m_string": "not found",
+        }
+        assert classify_wmn_response(site, 404, "captcha not found") == "blocked"
 
     def test_wmn_expected_and_missing_signatures_are_deterministic(self):
         github = {
@@ -172,6 +244,41 @@ class TestResponseClassification:
         assert classify_wmn_response(github, 200, '{"id": 1}') == "found"
         assert classify_wmn_response(github, 404, '{"status": "404"}') == "not_found"
         assert classify_wmn_response(github, 200, '{"message":"unexpected"}') == "failed"
+
+    @pytest.mark.parametrize(
+        "site",
+        [
+            {
+                "name": "osu!",
+                "uri_check": "https://osu.ppy.sh/users/{account}",
+                "e_code": 302,
+                "e_string": "",
+                "m_string": "User not found! ;_;",
+                "m_code": 404,
+            },
+            {
+                "name": "zoomitir",
+                "uri_check": "https://www.zoomit.ir/user/{account}/",
+                "e_code": 301,
+                "e_string": "",
+                "m_string": "<title>خطای ۴۰۴ - صفحه یافت نشد</title>",
+                "m_code": 404,
+            },
+        ],
+    )
+    def test_wmn_expected_redirect_with_empty_string_is_found(self, site):
+        assert classify_wmn_response(site, site["e_code"], "") == "found"
+        assert classify_wmn_response(site, site["e_code"], "captcha") == "blocked"
+
+    def test_wmn_redirect_rule_missing_response_is_still_definitive(self):
+        zoomitir = {
+            "name": "zoomitir",
+            "e_code": 301,
+            "e_string": "",
+            "m_string": "<title>خطای ۴۰۴ - صفحه یافت نشد</title>",
+            "m_code": 404,
+        }
+        assert classify_wmn_response(zoomitir, 404, zoomitir["m_string"]) == "not_found"
 
     def test_reddit_anti_bot_challenge_is_never_a_definitive_miss(self):
         reddit = {
@@ -384,6 +491,15 @@ class TestSourcePlanning:
 
         assert set(checks) == {"Domain RDAP", "DNS", "Domain HTTP", "AlienVault OTX"}
 
+    def test_plan_documents_otx_replacing_urlhaus_with_live_evidence(self):
+        from pathlib import Path
+
+        plan = (Path(__file__).resolve().parents[3] / "tasks" / "plan.md").read_text()
+
+        assert "domain RDAP/DNS/HTTP/AlienVault OTX" in plan
+        assert "URLHaus GET and POST both returned 401" in plan
+        assert "OTX returned domain evidence" in plan
+
     def test_email_plan_includes_specific_sources_and_derived_handle_checks(self):
         github = {
             "name": "GitHub (User)",
@@ -485,7 +601,7 @@ class TestRemainingConnectors:
 
         assert success.status == "found"
         assert success.data["country"] == "Australia"
-        assert failure.status == "not_found"
+        assert failure.status == "failed"
 
 
 class TestQuickLookupEngine:
@@ -509,6 +625,64 @@ class TestQuickLookupEngine:
 
         assert job["results"][0]["source"] == "Phone Validation"
         assert job["results"][0]["status"] == "found"
+
+    def test_zero_selected_sources_do_not_have_complete_coverage(self, tmp_path):
+        store = QuickLookupStore(tmp_path / "engine-empty.sqlite3")
+        engine = QuickLookupEngine(store, wmn_sites=[])
+
+        job = self._completed(store, engine.start("octocat"))
+
+        assert job["results"] == []
+        assert job["summary"]["total"] == 0
+        assert job["summary"]["coverage_complete"] is False
+
+    def test_simultaneous_jobs_share_the_eight_source_limit(self, tmp_path):
+        import threading
+        import time
+
+        names = [
+            "Behance", "Bluesky Username", "Docker Hub (User)", "Dribbble",
+            "Facebook", "Flickr", "GitHub (User)", "Gravatar", "Hacker News",
+            "Instagram", "Kaggle", "Keybase", "LeetCode", "Mastodon API", "Medium", "Pinterest",
+        ]
+        sites = [
+            {
+                "name": name,
+                "uri_check": "https://example.com/{account}",
+                "e_code": 200,
+                "e_string": "profile",
+                "m_code": 404,
+                "m_string": "missing",
+            }
+            for name in names
+        ]
+        lock = threading.Lock()
+        active = 0
+        maximum = 0
+
+        class FakeHttp:
+            def request(self, method, url, **kwargs):
+                nonlocal active, maximum
+                with lock:
+                    active += 1
+                    maximum = max(maximum, active)
+                time.sleep(0.05)
+                with lock:
+                    active -= 1
+                from types import SimpleNamespace
+                return SimpleNamespace(status_code=200, text="profile")
+
+        store = QuickLookupStore(tmp_path / "engine-concurrent.sqlite3")
+        engine = QuickLookupEngine(store, wmn_sites=sites, http_client=FakeHttp())
+
+        first_id = engine.start("octocat")
+        second_id = engine.start("octocat")
+        first = self._completed(store, first_id)
+        second = self._completed(store, second_id)
+
+        assert first["summary"]["counts"]["found"] == 16
+        assert second["summary"]["counts"]["found"] == 16
+        assert maximum <= 8
 
     def test_username_engine_uses_wmn_github_connector(self, tmp_path):
         from types import SimpleNamespace
